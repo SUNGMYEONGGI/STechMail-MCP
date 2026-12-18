@@ -33,14 +33,23 @@ class SeoulTechOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode,
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         data = self.store.get("client", client_id)
-        return OAuthClientInformationFull.model_validate(data) if data else None
+        if data is None:
+            return None
+        if data.get("client_secret"):
+            # The SDK compares the raw secret, so it is encrypted (not hashed) at rest.
+            data["client_secret"] = self.store.decrypt(data["client_secret"])
+            if data["client_secret"] is None:
+                return None
+        return OAuthClientInformationFull.model_validate(data)
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
-        # ponytail: confidential client secrets stored as-is (SDK compares raw); hash if non-public clients matter.
-        self.store.put("client", client_info.client_id, client_info.model_dump(mode="json", exclude_none=True))
+        data = client_info.model_dump(mode="json", exclude_none=True)
+        if data.get("client_secret"):
+            data["client_secret"] = self.store.encrypt(data["client_secret"])
+        self.store.put("client", client_info.client_id, data)
 
     async def authorize(self, client: OAuthClientInformationFull, params: AuthorizationParams) -> str:
-        self.store.purge_expired()  # ponytail: cleanup rides on sign-in traffic; add a timer if traffic is too sparse.
+        self.store.purge_expired()
         request_id = secrets.token_urlsafe(32)
         self.store.put(
             "pending", request_id, {"client_id": client.client_id, "params": params.model_dump(mode="json")}, ttl=PENDING_TTL

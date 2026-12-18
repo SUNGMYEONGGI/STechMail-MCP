@@ -235,17 +235,10 @@ class ImapMailClient:
         uids = [int(uid) for uid in (found[0] or b"").split()]
         if len(uids) > MAX_SEARCH_RESULTS:
             raise MailError(f"검색 결과가 {MAX_SEARCH_RESULTS}건을 넘습니다. 더 좁은 날짜 범위를 사용하세요.")
-        messages: list[Message] = []
-        header_fields = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)])"
-        for start in range(0, len(uids), 50):
-            batch = ",".join(str(uid) for uid in uids[start:start + 50])
-            for item in self._uid("fetch", batch, header_fields):
-                if not isinstance(item, tuple) or len(item) != 2:
-                    continue
-                message = _parse_metadata(item[0], item[1])
-                if day <= date.fromisoformat(message.received_at[:10]) <= end and (not unread_only or message.unread):
-                    messages.append(message)
-        messages.sort(key=lambda mail: (mail.received_at, mail.uid), reverse=True)
+        messages = [
+            message for message in self._fetch_metadata(uids)
+            if day <= date.fromisoformat(message.received_at[:10]) <= end and (not unread_only or message.unread)
+        ]
         return {
             "date": day.isoformat(),
             "end_date": end.isoformat(),
@@ -255,6 +248,18 @@ class ImapMailClient:
             "truncated": len(messages) > limit,
             "messages": [mail.as_dict() for mail in messages[:limit]],
         }
+
+    def _fetch_metadata(self, uids: list[int]) -> list[Message]:
+        """Headers and flags for the given UIDs, newest first."""
+        messages: list[Message] = []
+        header_fields = "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS (FROM TO SUBJECT DATE MESSAGE-ID)])"
+        for start in range(0, len(uids), 50):
+            batch = ",".join(str(uid) for uid in uids[start:start + 50])
+            for item in self._uid("fetch", batch, header_fields):
+                if isinstance(item, tuple) and len(item) == 2:
+                    messages.append(_parse_metadata(item[0], item[1]))
+        messages.sort(key=lambda mail: (mail.received_at, mail.uid), reverse=True)
+        return messages
 
     def get_message(self, uid: int, max_chars: int = 12_000) -> dict[str, Any]:
         if uid < 1:
@@ -281,7 +286,29 @@ class ImapMailClient:
         if not 50 <= preview_chars <= 2_000:
             raise MailError("preview_chars는 50~2000 사이여야 합니다.")
         listing = self.list_messages(day, limit=limit, end=end)
-        for message in listing["messages"]:
+        self._add_previews(listing["messages"], preview_chars)
+        return listing
+
+    def search_messages(self, query: str, limit: int = 50, preview_chars: int = 300) -> dict[str, Any]:
+        """IMAP TEXT search (headers and body) over the whole inbox, newest first."""
+        query = query.strip()
+        if not query:
+            raise MailError("검색어를 입력하세요.")
+        if not 1 <= limit <= 200:
+            raise MailError("limit은 1~200 사이여야 합니다.")
+        if not 50 <= preview_chars <= 2_000:
+            raise MailError("preview_chars는 50~2000 사이여야 합니다.")
+        # Korean keywords cannot be a quoted string; imaplib sends .literal after the last argument.
+        self.connection.literal = query.encode("utf-8")
+        found = self._uid("search", "CHARSET", "UTF-8", "TEXT")
+        uids = sorted((int(uid) for uid in (found[0] or b"").split()), reverse=True)  # Higher UID = newer.
+        messages = [message.as_dict() for message in self._fetch_metadata(uids[:limit])]
+        self._add_previews(messages, preview_chars)
+        return {"query": query, "timezone": "Asia/Seoul", "total": len(uids), "truncated": len(uids) > limit, "messages": messages}
+
+    def _add_previews(self, messages: list[dict[str, Any]], preview_chars: int) -> None:
+        # One IMAP connection: fetch bodies one at a time.
+        for message in messages:
             try:
                 detail = self.get_message(message["uid"], max_chars=max(500, preview_chars))
                 message["preview"] = detail["body"][:preview_chars]
@@ -289,12 +316,6 @@ class ImapMailClient:
             except MailError as exc:
                 message["preview"] = ""
                 message["preview_error"] = str(exc)
-        return listing
-
-
-    def search_messages(self, query: str, limit: int = 50, preview_chars: int = 300) -> dict[str, Any]:
-        # ponytail: IMAP backend is a fallback; add SEARCH CHARSET UTF-8 TEXT if someone relies on it.
-        raise MailError("메일 검색은 웹메일 백엔드에서만 지원합니다.")
 
 
 class MailClient:
