@@ -1,3 +1,4 @@
+import os
 import stat
 import tempfile
 import time
@@ -27,7 +28,8 @@ class AuthStoreTests(unittest.TestCase):
         self.assertNotIn(b"bearer-token-value", raw)
         self.assertEqual(self.store.get_password("me@seoultech.ac.kr"), "school-password")
         self.assertEqual(self.store.get("access", "bearer-token-value")["subject"], "me@seoultech.ac.kr")
-        self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+        if os.name != "nt":  # Windows has no POSIX modes.
+            self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
 
     def test_expiry_and_single_use(self):
         self.store.put("code", "c1", {"x": 1}, ttl=60)
