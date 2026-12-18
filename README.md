@@ -144,6 +144,46 @@ export SEOULTECH_AUTH_DB="$HOME/.local/share/seoultech-mcp/auth.db"   # 기본�
 
 **보안 주의:** 메일 조회 때마다 웹메일에 로그인해야 하므로 사용자 비밀번호를 서버에 암호화해 저장함. 토큰은 해시로만 저장함. 서버 운영자는 `SEOULTECH_AUTH_KEY`와 DB 파일에 접근할 수 있으면 비밀번호를 복호화할 수 있으므로, 신뢰할 수 있는 사람만 운영하고 키와 DB를 분리 보관할 것. 학교 계정 정책도 확인할 것.
 
+### Mac + Cloudflare Tunnel로 공개
+
+개인 Mac에서 서버를 상시 실행하고 Cloudflare Tunnel로 HTTPS 주소를 붙이는 방법임. 포트 개방·인증서 발급 필요 없음. Cloudflare 계정과 Cloudflare에 연결된 도메인 필요함.
+
+1. 프로젝트를 `~/Desktop`·`~/Documents`·`~/Downloads` **밖**에 clone(예: `~/seoultech-mcp`)하고 [설치](#설치)의 venv 단계까지 진행. macOS가 이 세 폴더를 로그인 에이전트에 막아서 서버가 `Operation not permitted`로 실패함.
+2. 터널 만들기. `login`은 브라우저에서 도메인을 고르는 단계임.
+
+   ```bash
+   brew install cloudflared
+   cloudflared tunnel login
+   cloudflared tunnel create seoultech-mail
+   cloudflared tunnel route dns seoultech-mail mail-mcp.<도메인>
+   ```
+
+3. `~/.cloudflared/config.yml` 작성. `<TUNNEL_ID>`는 `create`가 출력한 ID.
+
+   ```yaml
+   tunnel: seoultech-mail
+   credentials-file: /Users/<사용자>/.cloudflared/<TUNNEL_ID>.json
+   ingress:
+     - hostname: mail-mcp.<도메인>
+       service: http://127.0.0.1:8000
+     - service: http_status:404
+   ```
+
+4. 서버와 터널을 로그인 시 자동 실행으로 등록.
+
+   ```bash
+   deploy/macos/install.sh https://mail-mcp.<도메인>
+   cloudflared service install
+   ```
+
+   `install.sh`는 처음 실행할 때 `SEOULTECH_AUTH_KEY`를 만들어 로그인 키체인(`seoultech-mail-mcp`)에 저장하고, `~/Library/LaunchAgents/kr.ac.seoultech.mail-mcp.plist`를 등록함. 서버가 죽으면 launchd가 다시 띄움. 로그는 `~/Library/Logs/seoultech-mail-mcp.log`. 키를 잃으면 모든 사용자가 다시 로그인해야 하므로 키(`security find-generic-password -s seoultech-mail-mcp -w`)를 DB(`~/.local/share/seoultech-mcp/auth.db`)와 다른 곳에 백업할 것.
+5. 확인: `https://mail-mcp.<도메인>/.well-known/oauth-authorization-server`가 JSON을 반환하면 됨. Claude 커스텀 커넥터나 ChatGPT 플러그인(인증 `OAuth`)에 `https://mail-mcp.<도메인>/mcp` 등록.
+
+- cloudflared가 `127.0.0.1`에서 접속하므로 `FORWARDED_ALLOW_IPS` 기본값으로 실제 방문자 IP에 로그인 제한이 걸림. 추가 설정 필요 없음.
+- Cloudflare Access를 `/mcp`나 OAuth 경로 앞에 두지 말 것. 커넥터의 OAuth 흐름이 깨짐.
+- Mac이 잠자거나 꺼지면 서비스가 멈춤. 전원 연결 중 잠자기 끄기: `sudo pmset -c sleep 0`. 로그인 에이전트라 재부팅 후에는 사용자 로그인 뒤에 다시 실행됨.
+- 중지·삭제: `launchctl bootout gui/$(id -u)/kr.ac.seoultech.mail-mcp && rm ~/Library/LaunchAgents/kr.ac.seoultech.mail-mcp.plist`
+
 ## 터널 끄기·재시작·점검
 
 - **끄기:** `run` 실행 중인 터미널에서 `Ctrl+C`. 플러그인 등록과 터널 ID는 그대로 남음.
