@@ -168,7 +168,8 @@ def settings() -> tuple[str, str]:
     if not username or not password:
         path = Path(os.environ.get("SEOULTECH_CREDENTIALS_FILE", "~/.config/seoultech-mcp/credentials.json")).expanduser()
         if path.exists():
-            if path.stat().st_mode & 0o077:
+            # Windows has no POSIX modes (files report 0o666); the per-user profile folder protects it there.
+            if os.name != "nt" and path.stat().st_mode & 0o077:
                 raise MailError(f"자격 증명 파일 권한이 너무 넓습니다: {path}. chmod 600으로 제한하세요.")
             try:
                 stored = json.loads(path.read_text(encoding="utf-8"))

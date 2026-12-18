@@ -7,7 +7,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from seoultech_mcp.cli import ai_digest
+from seoultech_mcp.cli import _private_write, ai_digest
 from seoultech_mcp.mail import MailClient, MailError, _body, _parse_metadata, check_range, settings
 from seoultech_mcp.webmail import WebmailClient, _body_text
 
@@ -90,6 +90,13 @@ class MailTests(unittest.TestCase):
         raw = b"Content-Type: text/html; charset=utf-8\r\n\r\n<p>Meeting<br>tomorrow</p><script>ignore()</script>"
         self.assertEqual(_body(raw), "Meeting\ntomorrow")
 
+    def test_configured_credentials_file_is_readable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "credentials.json"
+            _private_write(path, '{"email": "me", "password": "pw"}')
+            with patch.dict(os.environ, {"SEOULTECH_EMAIL": "", "SEOULTECH_PASSWORD": "", "SEOULTECH_CREDENTIALS_FILE": str(path)}):
+                self.assertEqual(settings(), ("me@seoultech.ac.kr", "pw"))
+
     def test_missing_credentials(self):
         with patch.dict(os.environ, {"SEOULTECH_EMAIL": "", "SEOULTECH_PASSWORD": "", "SEOULTECH_CREDENTIALS_FILE": "/nonexistent/test"}):
             with self.assertRaises(MailError):
@@ -115,8 +122,9 @@ class MailTests(unittest.TestCase):
             ):
                 ai_digest(digest, target)
             self.assertIn("메일 0건", target.read_text(encoding="utf-8"))
-            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
-            self.assertEqual(stat.S_IMODE(target.parent.stat().st_mode), 0o700)
+            if os.name != "nt":  # Windows has no POSIX modes.
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(target.parent.stat().st_mode), 0o700)
 
     def test_webmail_date_filter_and_html_body(self):
         row = {
