@@ -8,6 +8,7 @@ dependencies = [
     "mcp>=2.0,<3",
     "pydantic>=2,<3",
     "cryptography>=42",
+    "tzdata; sys_platform == 'win32'",  # zoneinfo has no system time zones on Windows
 ]
 
 [project.scripts]
