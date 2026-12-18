@@ -27,6 +27,15 @@ class OAuthProviderTests(unittest.TestCase):
     def tearDown(self):
         self.folder.cleanup()
 
+    def test_confidential_client_secret_encrypted_at_rest(self):
+        secret_client = OAuthClientInformationFull(
+            client_id="c2", client_secret="s3cret-value", redirect_uris=["https://claude.ai/api/mcp/auth_callback"]
+        )
+        run(self.provider.register_client(secret_client))
+        self.assertNotIn(b"s3cret-value", self.provider.store.path.read_bytes())
+        self.assertEqual(run(self.provider.get_client("c2")).client_secret, "s3cret-value")
+        self.assertIsNone(run(self.provider.get_client("c1")).client_secret)
+
     def login(self, state="s1"):
         params = AuthorizationParams(
             state=state, scopes=["mail.read"], code_challenge="x" * 43,

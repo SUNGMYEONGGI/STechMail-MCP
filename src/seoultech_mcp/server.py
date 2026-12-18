@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
+import sqlite3
+import threading
+import time
 from datetime import date, datetime
 from typing import Annotated
 from urllib.parse import urlparse
@@ -132,6 +136,15 @@ def _register_tools(mcp: MCPServer, _run) -> None:
 mcp = create_server()
 
 
+def _purge_hourly(store: AuthStore) -> None:
+    while True:
+        time.sleep(3600)
+        try:
+            store.purge_expired()
+        except sqlite3.Error:
+            logging.exception("purge_expired failed; retrying in an hour")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="SeoulTech Mail MCP server")
     parser.add_argument("--http", action="store_true", help="multi-user streamable-http server with OAuth")
@@ -156,6 +169,8 @@ def main() -> None:
         parser.error("SEOULTECH_PUBLIC_URL must be https (passwords are submitted to the login page)")
     store = AuthStore(os.environ.get("SEOULTECH_AUTH_DB", "~/.local/share/seoultech-mcp/auth.db"), key)
     store.purge_expired()
+    # Expired refresh tokens must take their passwords with them even when nobody signs in.
+    threading.Thread(target=_purge_hourly, args=(store,), daemon=True).start()
     public = urlparse(public_url)
     security = TransportSecuritySettings(
         allowed_hosts=[public.netloc, f"127.0.0.1:{args.port}", f"localhost:{args.port}"],

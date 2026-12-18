@@ -62,6 +62,20 @@ class MailTests(unittest.TestCase):
                 self.assertIn(("select", "INBOX", True), client.connection.calls)
                 self.assertTrue(all("BODY.PEEK" in call[-1] for call in client.connection.calls if call[0] == "fetch"))
 
+    def test_imap_search_sends_korean_keyword_as_utf8_literal(self):
+        with patch.dict(os.environ, {"SEOULTECH_EMAIL": "me", "SEOULTECH_PASSWORD": "test", "SEOULTECH_BACKEND": "imap"}), patch(
+            "seoultech_mcp.mail.imaplib.IMAP4_SSL", FakeIMAP
+        ):
+            with MailClient() as client:
+                result = client.search_messages(" 장학금 ", limit=5, preview_chars=50)
+                self.assertEqual(client.connection.literal, "장학금".encode("utf-8"))
+                self.assertIn(("search", "CHARSET", "UTF-8", "TEXT"), client.connection.calls)
+                self.assertEqual((result["query"], result["total"], result["truncated"]), ("장학금", 1, False))
+                self.assertEqual(result["messages"][0]["uid"], 42)
+                self.assertIn("Hello from SeoulTech", result["messages"][0]["preview"])
+                with self.assertRaises(MailError):
+                    client.search_messages("   ")
+
     def test_explicit_credentials_override_local_account(self):
         with patch.dict(os.environ, {"SEOULTECH_EMAIL": "local", "SEOULTECH_PASSWORD": "local-pw", "SEOULTECH_BACKEND": "imap"}), patch(
             "seoultech_mcp.mail.imaplib.IMAP4_SSL", FakeIMAP

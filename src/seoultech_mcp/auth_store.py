@@ -93,14 +93,19 @@ class AuthStore:
             )
             db.execute("DELETE FROM items WHERE kind = 'user' AND id = ?", (email,))
 
+    def encrypt(self, text: str) -> str:
+        return self._fernet.encrypt(text.encode()).decode()
+
+    def decrypt(self, token: str) -> str | None:
+        """None when the key was rotated: whoever owned the secret must sign in or register again."""
+        try:
+            return self._fernet.decrypt(token.encode()).decode()
+        except InvalidToken:
+            return None
+
     def set_password(self, email: str, password: str) -> None:
-        self.put("user", email, {"password": self._fernet.encrypt(password.encode()).decode()})
+        self.put("user", email, {"password": self.encrypt(password)})
 
     def get_password(self, email: str) -> str | None:
         user = self.get("user", email)
-        if user is None:
-            return None
-        try:
-            return self._fernet.decrypt(user["password"].encode()).decode()
-        except InvalidToken:
-            return None  # Key rotated: the user must sign in again.
+        return self.decrypt(user["password"]) if user else None
