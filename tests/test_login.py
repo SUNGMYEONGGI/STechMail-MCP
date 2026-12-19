@@ -117,7 +117,10 @@ class LoginPageTests(unittest.TestCase):
     def test_login_page_names_the_requesting_app(self):
         # Anyone can register a client, so the user must see where the code will go.
         page = self.http.get(f"/login?request={self.new_request('https://evil.example/cb')}")
-        self.assertIn("evil.example", page.text)
+        self.assertIn("https://evil.example", page.text)
+        # A custom scheme must not pass for the trusted host it borrows.
+        page = self.http.get(f"/login?request={self.new_request('evilapp://claude.ai/cb')}")
+        self.assertIn("evilapp://claude.ai", page.text)
         failed = self.post("me", "wrong")
         self.assertIn("claude.ai", failed.text)
 
@@ -129,6 +132,19 @@ class LoginPageTests(unittest.TestCase):
         after = start + PENDING_TTL + 1
         with patch("seoultech_mcp.login.time.time", return_value=after), patch("seoultech_mcp.auth_store.time.time", return_value=after):
             self.assertEqual(self.http.get(f"/login?request={self.request_id}").status_code, 400)
+
+    def test_request_expiring_during_sign_in_is_not_revived(self):
+        now = [time.time()]
+
+        def slow_wrong(email, password):
+            now[0] += PENDING_TTL + 1  # The deadline passes while the webmail answers.
+            return False
+
+        app = Starlette(routes=[Route("/login", make_login_handler(self.provider, slow_wrong), methods=["POST"])])
+        with patch("time.time", side_effect=lambda: now[0]):
+            response = TestClient(app).post("/login", data={"request": self.request_id, "username": "me", "password": "wrong"})
+            self.assertEqual(response.status_code, 400)
+            self.assertIsNone(self.provider.pending(self.request_id))
 
     def test_unknown_request(self):
         self.assertEqual(self.http.get("/login?request=nope").status_code, 400)

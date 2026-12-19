@@ -83,8 +83,10 @@ button{{width:100%;margin-top:20px;padding:12px;font-size:16px;cursor:pointer}}
 
 
 def _requesting_app(pending: dict) -> str:
-    """Host that receives the authorization code. Client registration is open, so the user must see it."""
-    return urlparse(str(pending["params"].get("redirect_uri", ""))).hostname or "알 수 없음"
+    """Where the authorization code goes. Client registration is open, so the user must see it.
+    The scheme is shown too: evilapp://claude.ai must not read as claude.ai."""
+    target = urlparse(str(pending["params"].get("redirect_uri", "")))
+    return f"{target.scheme}://{target.hostname}" if target.scheme and target.hostname else "알 수 없음"
 
 
 def _page(request_id: str, app: str, error: str = "", status: int = 200, headers: dict | None = None) -> HTMLResponse:
@@ -163,7 +165,10 @@ def make_login_handler(
                 return _expired()
             # Keep the original deadline: failed attempts must not stretch the 10-minute window.
             remaining = pending.get("expires_at", time.time() + PENDING_TTL) - time.time()
-            provider.store.put("pending", request_id, {**pending, "attempts": attempts}, ttl=max(1, remaining))
+            if remaining <= 0:  # Expired while the webmail was checking.
+                provider.store.delete("pending", request_id)
+                return _expired()
+            provider.store.put("pending", request_id, {**pending, "attempts": attempts}, ttl=remaining)
             return _page(request_id, app, f"로그인에 실패했습니다. ({attempts}/{MAX_ATTEMPTS})", 401)
 
         store.delete("ratelimit", account_key)

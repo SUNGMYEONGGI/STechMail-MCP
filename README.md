@@ -145,7 +145,7 @@ export SEOULTECH_AUTH_DB="$HOME/.local/share/seoultech-mcp/auth.db"   # 기본�
 - 서버 앞에 HTTPS 리버스 프록시(Caddy, nginx, Cloudflare Tunnel 등)를 두고 `127.0.0.1:8000`으로 전달. `SEOULTECH_PUBLIC_URL`은 `https`만 허용함(로컬 테스트용 `localhost` 제외).
 - 연결 주소: `https://mail-mcp.example.com/mcp`. 인증은 `OAuth`, 동적 클라이언트 등록 지원하므로 클라이언트 ID 입력 필요 없음.
 - 엔드포인트: `/.well-known/oauth-authorization-server`, `/register`, `/authorize`, `/login`, `/token`, `/revoke`, `/account/delete`, `/mcp`.
-- 로그인 페이지에 인가 코드를 받을 앱 주소(예: `claude.ai`)를 표시함. 클라이언트 등록은 누구나 할 수 있으므로 모르는 주소가 보이면 로그인하지 말 것.
+- 로그인 페이지에 인가 코드를 받을 앱 주소(예: `https://claude.ai`)를 scheme까지 표시함. 클라이언트 등록은 누구나 할 수 있으므로 모르는 주소가 보이면 로그인하지 말 것.
 - 토큰 수명: access 1시간, refresh 30일(사용할 때마다 교체). 로그인 요청은 10분 안에 끝내야 하고 요청 하나당 실패는 5회까지 허용함.
 - 로그인 실패 제한: 15분 동안 같은 IP에서 10회, 같은 계정으로 5회 실패하면 해당 시간이 지날 때까지 로그인 차단(HTTP 429). 새 로그인 요청을 만들어도 초기화되지 않음. 계정 단위 횟수는 로그인 성공 시 초기화됨.
 - 리버스 프록시가 다른 호스트에 있으면 `FORWARDED_ALLOW_IPS`에 프록시 IP를 지정해야 실제 접속 IP로 제한이 걸림(기본값은 같은 서버의 `127.0.0.1`). 신뢰할 수 없는 IP를 넣으면 `X-Forwarded-For` 위조로 IP 제한을 우회할 수 있음.

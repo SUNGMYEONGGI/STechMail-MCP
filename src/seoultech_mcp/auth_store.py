@@ -30,6 +30,12 @@ class AuthStore:
                 "kind TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL, expires_at REAL, "
                 "PRIMARY KEY (kind, id))"
             )
+            # Versions up to 0.3.0 kept the typed case of the webmail ID; it is case-insensitive.
+            db.execute("UPDATE OR REPLACE items SET id = lower(id) WHERE kind = 'user' AND id != lower(id)")
+            db.execute(
+                "UPDATE items SET value = json_set(value, '$.subject', lower(json_extract(value, '$.subject'))) "
+                "WHERE kind IN ('code', 'access', 'refresh') AND json_extract(value, '$.subject') != lower(json_extract(value, '$.subject'))"
+            )
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=10)
