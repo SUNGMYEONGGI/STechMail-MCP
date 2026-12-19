@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from html import escape
+from urllib.parse import urlparse
 
 import hmac
 import math
@@ -14,7 +15,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from .mail import MailClient, MailError, normalize_email
-from .oauth import SeoulTechOAuthProvider
+from .oauth import PENDING_TTL, SeoulTechOAuthProvider
 from .webmail import forget_sessions
 
 MAX_ATTEMPTS = 5
@@ -81,10 +82,18 @@ button{{width:100%;margin-top:20px;padding:12px;font-size:16px;cursor:pointer}}
     )
 
 
-def _page(request_id: str, error: str = "", status: int = 200, headers: dict | None = None) -> HTMLResponse:
+def _requesting_app(pending: dict) -> str:
+    """Host that receives the authorization code. Client registration is open, so the user must see it."""
+    return urlparse(str(pending["params"].get("redirect_uri", ""))).hostname or "알 수 없음"
+
+
+def _page(request_id: str, app: str, error: str = "", status: int = 200, headers: dict | None = None) -> HTMLResponse:
     return _form_page(
         action="/login", heading="SeoulTech Mail 연결", button="로그인하고 연결", hidden={"request": request_id},
-        intro="서울과학기술대학교 웹메일 계정으로 로그인하면 AI 앱이 받은편지함을 <strong>읽기 전용</strong>으로 조회합니다.",
+        intro=(
+            f"<strong>{escape(app)}</strong>이(가) 서울과학기술대학교 받은편지함 <strong>읽기 전용</strong> 연결을 요청했습니다. "
+            "지금 연결 중인 AI 앱(claude.ai, chatgpt.com, 내 컴퓨터의 localhost 등)이 아니면 로그인하지 마세요."
+        ),
         note='비밀번호는 메일 조회를 위해 서버에 암호화되어 저장됩니다. 연결을 끊고 저장된 정보를 지우려면 <a href="/account/delete">계정 정보 삭제</a>.',
         error=error, status=status, headers=headers,
     )
@@ -125,7 +134,8 @@ def make_login_handler(
     async def login(request: Request) -> Response:
         if request.method == "GET":
             request_id = request.query_params.get("request", "")
-            return _page(request_id) if provider.pending(request_id) else _expired()
+            pending = provider.pending(request_id)
+            return _page(request_id, _requesting_app(pending)) if pending else _expired()
 
         form = await request.form()
         request_id = str(form.get("request", ""))
@@ -133,14 +143,15 @@ def make_login_handler(
         pending = provider.pending(request_id)
         if pending is None:
             return _expired()
+        app = _requesting_app(pending)
         if not username or not password:
-            return _page(request_id, "아이디와 비밀번호를 입력하세요.", 400)
+            return _page(request_id, app, "아이디와 비밀번호를 입력하세요.", 400)
 
         email = normalize_email(username)
         store = provider.store
         ip_key, account_key = _rate_keys(request, email)
         if wait := _blocked_for(store, ip_key, account_key):
-            return _page(request_id, *_too_many(wait))
+            return _page(request_id, app, *_too_many(wait))
 
         # Webmail login is blocking I/O; keep it off the event loop.
         if not await anyio.to_thread.run_sync(verify, email, password):
@@ -150,8 +161,10 @@ def make_login_handler(
             if attempts >= MAX_ATTEMPTS:
                 provider.store.delete("pending", request_id)
                 return _expired()
-            provider.store.put("pending", request_id, {**pending, "attempts": attempts}, ttl=600)
-            return _page(request_id, f"로그인에 실패했습니다. ({attempts}/{MAX_ATTEMPTS})", 401)
+            # Keep the original deadline: failed attempts must not stretch the 10-minute window.
+            remaining = pending.get("expires_at", time.time() + PENDING_TTL) - time.time()
+            provider.store.put("pending", request_id, {**pending, "attempts": attempts}, ttl=max(1, remaining))
+            return _page(request_id, app, f"로그인에 실패했습니다. ({attempts}/{MAX_ATTEMPTS})", 401)
 
         store.delete("ratelimit", account_key)
         # Issue the code first: purge_expired keeps a password only while a code or refresh token needs it.

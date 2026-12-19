@@ -55,6 +55,17 @@ codex mcp get seoultech-mail
 
 Codex 다시 열고 새 채팅에서 “서울과기대 메일에서 어제 받은 메일 정리해줘”처럼 요청하면 됨. 로컬 Codex 연결에는 터널 필요 없음. 등록 해제는 `codex mcp remove seoultech-mail`.
 
+## Claude Code에서 사용
+
+프로젝트 폴더에서 한 번만 등록하면 됨. `-s user`로 등록하면 모든 폴더에서 사용 가능함.
+
+```bash
+claude mcp add -s user seoultech-mail -- "$(pwd)/.venv/bin/seoultech-mail-mcp"
+claude mcp get seoultech-mail
+```
+
+새 세션에서 “서울과기대 메일에서 어제 받은 메일 정리해줘”처럼 요청하면 됨. 등록 해제는 `claude mcp remove -s user seoultech-mail`.
+
 ## ChatGPT 플러그인에서 사용
 
 ### 처음 한 번: 터널 설정
@@ -134,6 +145,7 @@ export SEOULTECH_AUTH_DB="$HOME/.local/share/seoultech-mcp/auth.db"   # 기본�
 - 서버 앞에 HTTPS 리버스 프록시(Caddy, nginx, Cloudflare Tunnel 등)를 두고 `127.0.0.1:8000`으로 전달. `SEOULTECH_PUBLIC_URL`은 `https`만 허용함(로컬 테스트용 `localhost` 제외).
 - 연결 주소: `https://mail-mcp.example.com/mcp`. 인증은 `OAuth`, 동적 클라이언트 등록 지원하므로 클라이언트 ID 입력 필요 없음.
 - 엔드포인트: `/.well-known/oauth-authorization-server`, `/register`, `/authorize`, `/login`, `/token`, `/revoke`, `/account/delete`, `/mcp`.
+- 로그인 페이지에 인가 코드를 받을 앱 주소(예: `claude.ai`)를 표시함. 클라이언트 등록은 누구나 할 수 있으므로 모르는 주소가 보이면 로그인하지 말 것.
 - 토큰 수명: access 1시간, refresh 30일(사용할 때마다 교체). 로그인 요청은 10분 안에 끝내야 하고 요청 하나당 실패는 5회까지 허용함.
 - 로그인 실패 제한: 15분 동안 같은 IP에서 10회, 같은 계정으로 5회 실패하면 해당 시간이 지날 때까지 로그인 차단(HTTP 429). 새 로그인 요청을 만들어도 초기화되지 않음. 계정 단위 횟수는 로그인 성공 시 초기화됨.
 - 리버스 프록시가 다른 호스트에 있으면 `FORWARDED_ALLOW_IPS`에 프록시 IP를 지정해야 실제 접속 IP로 제한이 걸림(기본값은 같은 서버의 `127.0.0.1`). 신뢰할 수 없는 IP를 넣으면 `X-Forwarded-For` 위조로 IP 제한을 우회할 수 있음.
