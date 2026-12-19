@@ -1,6 +1,6 @@
 [project]
 name = "seoultech-mail-mcp"
-version = "0.3.0"
+version = "0.3.1"
 description = "Read-only SeoulTech webmail MCP server and daily inbox digest"
 readme = "README.md"
 requires-python = ">=3.10"
