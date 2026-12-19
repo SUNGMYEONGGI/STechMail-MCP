@@ -187,7 +187,8 @@ def settings() -> tuple[str, str]:
 
 
 def normalize_email(username: str) -> str:
-    username = username.strip()
+    # The webmail ID is case-insensitive; one spelling keeps stored passwords and deletion on one key.
+    username = username.strip().lower()
     return username if "@" in username else username + "@seoultech.ac.kr"
 
 

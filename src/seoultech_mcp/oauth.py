@@ -52,7 +52,10 @@ class SeoulTechOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode,
         self.store.purge_expired()
         request_id = secrets.token_urlsafe(32)
         self.store.put(
-            "pending", request_id, {"client_id": client.client_id, "params": params.model_dump(mode="json")}, ttl=PENDING_TTL
+            "pending",
+            request_id,
+            {"client_id": client.client_id, "params": params.model_dump(mode="json"), "expires_at": time.time() + PENDING_TTL},
+            ttl=PENDING_TTL,
         )
         return f"{self.public_url}/login?request={request_id}"
 

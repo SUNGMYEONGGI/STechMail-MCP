@@ -15,7 +15,8 @@ class AuthStoreTests(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.path = Path(self.folder.name) / "auth" / "auth.db"
-        self.store = AuthStore(self.path, Fernet.generate_key())
+        self.key = Fernet.generate_key()
+        self.store = AuthStore(self.path, self.key)
 
     def tearDown(self):
         self.folder.cleanup()
@@ -30,6 +31,16 @@ class AuthStoreTests(unittest.TestCase):
         self.assertEqual(self.store.get("access", "bearer-token-value")["subject"], "me@seoultech.ac.kr")
         if os.name != "nt":  # Windows has no POSIX modes.
             self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
+
+    def test_mixed_case_accounts_from_older_versions_are_lowercased(self):
+        self.store.set_password("ME@seoultech.ac.kr", "pw")
+        self.store.put("refresh", "r1", {"grant": "g", "subject": "ME@seoultech.ac.kr"}, ttl=60)
+        store = AuthStore(self.path, self.key)  # Reopening migrates.
+        self.assertEqual(store.get_password("me@seoultech.ac.kr"), "pw")
+        self.assertEqual(store.get("refresh", "r1")["subject"], "me@seoultech.ac.kr")
+        store.delete_user("me@seoultech.ac.kr")
+        self.assertIsNone(store.get("refresh", "r1"))
+        self.assertEqual(self.path.read_bytes().count(b"ME@"), 0)
 
     def test_expiry_and_single_use(self):
         self.store.put("code", "c1", {"x": 1}, ttl=60)
