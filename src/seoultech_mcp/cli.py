@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .mail import MailClient, MailError, SEOUL, parse_day
+from .mail_cache import clear_cache
 
 
 def _private_write(path: Path, contents: str) -> None:
@@ -116,6 +117,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("configure", help="Store mail credentials outside the repository")
     commands.add_parser("check", help="Check mail connection")
+    commands.add_parser("clear-cache", help="Delete the local copy of mail bodies")
     for name, help_text, default_directory in (
         ("digest", "Write daily headers and previews", "~/seoultech-mail-digests"),
         ("ai-digest", "Write a Korean AI summary via Codex CLI", "~/seoultech-mail-summaries"),
@@ -128,6 +130,9 @@ def main() -> None:
     try:
         if args.command == "configure":
             configure()
+        elif args.command == "clear-cache":
+            path = clear_cache()
+            print(f"메일 캐시를 삭제했습니다: {path}" if path else "삭제할 메일 캐시가 없습니다.")
         elif args.command == "check":
             with MailClient() as client:
                 print(f"연결 성공: {client.username} / INBOX / {client.backend} (읽기 전용)")

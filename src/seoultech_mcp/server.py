@@ -58,8 +58,14 @@ def create_server(store: AuthStore | None = None, public_url: str | None = None)
             raise ToolError("저장된 학교 계정 정보가 없습니다. AI 앱에서 SeoulTech Mail 연결을 다시 해 주세요.")
         return token.subject, password
 
-    def run(operation):
+    def run(operation, live: bool = False):
         try:
+            if store is None and not live:
+                try:
+                    with MailClient(cache=True) as client:
+                        return operation(client)
+                except (sqlite3.Error, OSError) as exc:
+                    logging.warning("mail cache unavailable (%s); run `seoultech-mail clear-cache` if this repeats", exc)
             with MailClient(credentials()) as client:
                 return operation(client)
         except MailError as exc:
@@ -81,7 +87,7 @@ def _register_tools(mcp: MCPServer, _run) -> None:
     @mcp.tool()
     def check_mail_connection() -> dict:
         """Check SeoulTech webmail login and read-only inbox access."""
-        return _run(lambda client: {"connected": True, "account": client.username, "mailbox": "INBOX", "backend": client.backend, "read_only": True})
+        return _run(lambda client: {"connected": True, "account": client.username, "mailbox": "INBOX", "backend": client.backend, "read_only": True}, live=True)
 
     @mcp.tool()
     def list_inbox_messages(

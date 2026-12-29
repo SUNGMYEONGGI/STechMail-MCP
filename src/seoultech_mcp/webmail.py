@@ -172,30 +172,36 @@ class WebmailClient:
             raise MailError("웹메일 응답 형식이 바뀌었습니다.")
         return data
 
+    def _page(self, offset: int, query: str = "") -> tuple[list[dict[str, Any]], int]:
+        """One page of the inbox, newest first, and the total number of matching messages."""
+        path = f"/api/v2/mail/mailboxes/{self._mailbox_id}/messages?limit={PAGE_SIZE}&offset={offset}"
+        data = self._get_json(path + (f"&search={urllib.parse.quote(query)}" if query else ""))
+        rows = data.get("value")
+        if not isinstance(rows, list):
+            raise MailError("웹메일 목록 응답 형식이 바뀌었습니다.")
+        return rows, int(data.get("total") or 0)
+
+    def _between(self, day: date, end: date) -> list[dict[str, Any]]:
+        messages: list[dict[str, Any]] = []
+        offset = 0
+        while offset < MAX_SEARCH_RESULTS:
+            rows, total = self._page(offset)
+            if not rows:
+                break
+            messages += [_metadata(row) for row in rows if day <= _received(row).date() <= end]
+            offset += len(rows)
+            # The inbox API returns newest first; a page older than the target day completes the search.
+            if _received(rows[-1]).date() < day or offset >= total:
+                break
+        if offset >= MAX_SEARCH_RESULTS and rows and _received(rows[-1]).date() >= day:
+            raise MailError(f"검색 결과가 {MAX_SEARCH_RESULTS}건을 넘습니다. 조회 한도를 늘려야 합니다.")
+        return messages
+
     def list_messages(self, day: date, limit: int = 100, unread_only: bool = False, end: date | None = None) -> dict[str, Any]:
         if not 1 <= limit <= 500:
             raise MailError("limit은 1~500 사이여야 합니다.")
         end = check_range(day, end)
-        messages: list[dict[str, Any]] = []
-        offset = 0
-        while offset < MAX_SEARCH_RESULTS:
-            path = f"/api/v2/mail/mailboxes/{self._mailbox_id}/messages?limit={PAGE_SIZE}&offset={offset}"
-            data = self._get_json(path)
-            rows = data.get("value")
-            if not isinstance(rows, list):
-                raise MailError("웹메일 목록 응답 형식이 바뀌었습니다.")
-            if not rows:
-                break
-            for row in rows:
-                received_day = _received(row).date()
-                if day <= received_day <= end and (not unread_only or row.get("messageFlag") == "N"):
-                    messages.append(_metadata(row))
-            offset += len(rows)
-            # The inbox API returns newest first; a page older than the target day completes the search.
-            if _received(rows[-1]).date() < day or offset >= int(data.get("total") or 0):
-                break
-        if offset >= MAX_SEARCH_RESULTS and rows and _received(rows[-1]).date() >= day:
-            raise MailError(f"검색 결과가 {MAX_SEARCH_RESULTS}건을 넘습니다. 조회 한도를 늘려야 합니다.")
+        messages = [message for message in self._between(day, end) if message["unread"] or not unread_only]
         messages.sort(key=lambda item: (item["received_at"], item["uid"]), reverse=True)
         return {
             "date": day.isoformat(),
@@ -208,17 +214,22 @@ class WebmailClient:
             "messages": messages[:limit],
         }
 
+    def _detail(self, uid: int) -> dict[str, Any]:
+        """Metadata plus the full body text."""
+        data = self._get_json(f"/api/v2/mail/mailboxes/{self._mailbox_id}/messages/{uid}")
+        if data.get("messageId") != uid:
+            raise MailError("웹메일이 다른 메일 ID를 반환했습니다.")
+        return {**_metadata(data), "body": _body_text(data.get("body") or data.get("mailPreview"))}
+
     def get_message(self, uid: int, max_chars: int = 12_000) -> dict[str, Any]:
         if uid < 1:
             raise MailError("메일 ID는 양의 정수여야 합니다.")
         if not 500 <= max_chars <= 50_000:
             raise MailError("max_chars는 500~50000 사이여야 합니다.")
-        data = self._get_json(f"/api/v2/mail/mailboxes/{self._mailbox_id}/messages/{uid}")
-        if data.get("messageId") != uid:
-            raise MailError("웹메일이 다른 메일 ID를 반환했습니다.")
-        body = _body_text(data.get("body") or data.get("mailPreview"))
+        detail = self._detail(uid)
+        body = detail["body"]
         return {
-            **_metadata(data),
+            **detail,
             "body": body[:max_chars],
             "body_truncated": len(body) > max_chars,
             "attachment_content_included": False,
@@ -229,28 +240,25 @@ class WebmailClient:
         self._add_previews(listing["messages"], preview_chars)
         return listing
 
+    def _search(self, query: str, limit: int) -> tuple[list[dict[str, Any]], int]:
+        """Newest `limit` matches and the total number of matches."""
+        messages: list[dict[str, Any]] = []
+        total = 0
+        while len(messages) < limit:
+            rows, total = self._page(len(messages), query)
+            messages += [_metadata(row) for row in rows]
+            if not rows or len(messages) >= total:
+                break
+        return messages[:limit], total
+
     def search_messages(self, query: str, limit: int = 50, preview_chars: int = 300) -> dict[str, Any]:
-        """Server-side full-text search (subject, sender, body) over the whole inbox, newest first."""
+        """Full-text search (subject, sender, body) over the whole inbox, newest first."""
         query = query.strip()
         if not query:
             raise MailError("검색어를 입력하세요.")
         if not 1 <= limit <= 200:
             raise MailError("limit은 1~200 사이여야 합니다.")
-        messages: list[dict[str, Any]] = []
-        total = 0
-        while len(messages) < limit:
-            data = self._get_json(
-                f"/api/v2/mail/mailboxes/{self._mailbox_id}/messages?limit={PAGE_SIZE}&offset={len(messages)}"
-                f"&search={urllib.parse.quote(query)}"
-            )
-            rows = data.get("value")
-            if not isinstance(rows, list):
-                raise MailError("웹메일 검색 응답 형식이 바뀌었습니다.")
-            total = int(data.get("total") or 0)
-            messages += [_metadata(row) for row in rows]
-            if not rows or len(messages) >= total:
-                break
-        messages = messages[:limit]
+        messages, total = self._search(query, limit)
         self._add_previews(messages, preview_chars)
         return {"query": query, "timezone": "Asia/Seoul", "total": total, "truncated": total > len(messages), "messages": messages}
 
