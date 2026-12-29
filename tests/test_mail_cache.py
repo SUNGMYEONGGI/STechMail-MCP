@@ -92,6 +92,12 @@ class CachedReadTests(CacheTestCase):
         for _ in range(2):
             self.assertEqual(self.call(lambda client: client.get_message(1))["to"], "a@example.com, b@example.com")
 
+    def test_failed_cache_write_still_returns_the_body(self):
+        self.inbox = [mail(1, 1)]
+        with patch.object(mail_cache.MailCache, "put_body", side_effect=sqlite3.OperationalError("disk full")):
+            with self.assertLogs(level="WARNING"):
+                self.assertEqual(self.call(lambda client: client.get_message(1))["body"], "본문")
+
     def test_digest_downloads_only_new_bodies(self):
         self.inbox = [mail(1, 1), mail(2, 2)]
         digest = lambda client: client.daily_digest(date(2026, 12, 1), end=date(2026, 12, 31))
@@ -188,9 +194,18 @@ class SearchTests(CacheTestCase):
         result = self.search("공지")
         self.assertEqual([message["uid"] for message in result["messages"]], [2, 1])
         self.assertIn("preview_error", result["messages"][1])
+        # A missing body could hide a match, so the server has to answer.
+        self.assertTrue(any("search=" in path for path in self.paths))
 
 
 class PrivacyTests(CacheTestCase):
+    def test_account_switch_during_a_call_keeps_the_first_account(self):
+        self.inbox = [mail(1, 1)]
+        with MailClient(cache=True) as client:
+            with patch.dict(os.environ, {"SEOULTECH_EMAIL": "other@seoultech.ac.kr"}):
+                client.get_message(1)
+            self.assertEqual(client.username, ME[0])
+
     def test_accounts_are_separate(self):
         self.inbox = [mail(1, 1)]
         self.list_uids()

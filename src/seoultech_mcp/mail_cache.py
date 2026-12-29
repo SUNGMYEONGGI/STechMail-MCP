@@ -8,6 +8,7 @@ asks the server for the newest page to pick up new mail and read states.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -149,7 +150,9 @@ class CachedWebmailClient(WebmailClient):
         self._path = path
 
     def __enter__(self) -> CachedWebmailClient:
-        self.username, _ = settings()
+        # The later login must use the account this cache was opened for, even if the settings change in between.
+        self._credentials = settings()
+        self.username = self._credentials[0]
         self._cache = MailCache(self._path, self.username)
         return self
 
@@ -175,7 +178,10 @@ class CachedWebmailClient(WebmailClient):
         detail = self._cache.detail(uid)
         if detail is None:
             detail = super()._detail(uid)
-            self._cache.put_body(detail)
+            try:
+                self._cache.put_body(detail)
+            except sqlite3.Error as exc:
+                logging.warning("could not cache a mail body: %s", exc)
         return detail
 
     def _between(self, day: date, end: date) -> list[dict[str, Any]]:
@@ -189,7 +195,8 @@ class CachedWebmailClient(WebmailClient):
             if _filling.acquire(blocking=False):
                 threading.Thread(target=self._fill, args=(missing,), name="mail-cache-fill", daemon=True).start()
             return super()._search(query, limit)
-        self._download(missing)
+        if self._download(missing) < len(missing):
+            return super()._search(query, limit)  # A missing body could hide a match.
         found = self._cache.search(query)
         return found[:limit], len(found)
 
@@ -199,7 +206,7 @@ class CachedWebmailClient(WebmailClient):
                 self._detail(uid)
                 return True
             except MailError:
-                return False  # Still listed and searchable by subject; retried on the next search.
+                return False  # Retried on the next search.
 
         with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
             return sum(pool.map(fetch, uids))
