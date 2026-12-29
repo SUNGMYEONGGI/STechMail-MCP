@@ -323,17 +323,21 @@ class ImapMailClient:
 class MailClient:
     """Use the supported webmail session by default; allow IMAP when a school account permits it."""
 
-    def __init__(self, credentials: tuple[str, str] | None = None) -> None:
-        """credentials=(email, password); None reads the local configured account."""
+    def __init__(self, credentials: tuple[str, str] | None = None, cache: bool = False) -> None:
+        """credentials=(email, password); None reads the local configured account.
+        cache=True may keep that local account's mail on disk; it is ignored for explicit credentials."""
         self._credentials = credentials
+        self._use_cache = cache and credentials is None
 
     def __enter__(self):
         if os.environ.get("SEOULTECH_BACKEND", "webmail").lower() == "imap":
             self._client = ImapMailClient(self._credentials)
         else:
+            from .mail_cache import CachedWebmailClient, cache_path
             from .webmail import WebmailClient
 
-            self._client = WebmailClient(self._credentials)
+            path = cache_path() if self._use_cache else None
+            self._client = CachedWebmailClient(path) if path else WebmailClient(self._credentials)
         return self._client.__enter__()
 
     def __exit__(self, *args: object) -> None:
